@@ -11,43 +11,49 @@ pub fn handle_exec(
     vault_path: &Path,
     command_args: Vec<String>,
 ) -> Result<(), VaultError> {
+    // Vérifier qu'une commande a été fournie
     if command_args.is_empty() {
         eprintln!("[!] Usage : vault exec -- <commande> [args...]");
         return Ok(());
     }
 
-    // 1. Charger le vault
+    // 1. Charger le vault avec le mot de passe maître
     let password = prompt_password("Mot de passe maître : ")?;
     let (vault, _) = load_vault(vault_path, &password)?;
 
-    // 2. Construire le processus enfant
-    let (program, args) = command_args.split_first().unwrap();
-    let mut cmd = Command::new(program);
-    cmd.args(args);
+    // 2. Préparer la commande à exécuter
+    let program = &command_args[0];
+    let args = &command_args[1..];
+    let mut child = Command::new(program);
+    child.args(args);
 
-    // 3. Injecter TOUS les secrets comme variables d'environnement
-    for entry in &vault.entries {
-        // Vérifier l'expiration
-        if let Some(expires) = entry.expires_at {
-            if chrono::Utc::now() > expires {
-                eprintln!("[!] Secret '{}' expiré, non injecté.", entry.secret.key);
-                continue;
-            }
+    // 3. Injecter les secrets non expirés dans l'environnement du processus enfant
+    for secret_entry in &vault.entries {
+        // Vérifier si le secret a expiré
+        let is_expired = secret_entry
+            .expires_at
+            .map(|expiry_date| chrono::Utc::now() > expiry_date)
+            .unwrap_or(false);
+
+        if is_expired {
+            eprintln!("[!] Secret '{}' expiré, non injecté.", secret_entry.secret.key);
+            continue;
         }
-        cmd.env(&entry.secret.key, &entry.secret.value);
+
+        child.env(&secret_entry.secret.key, &secret_entry.secret.value);
     }
 
-    // 4. Exécuter et attendre la fin
-    let status = cmd.status()?;
+    // 4. Exécuter la commande et attendre son terme
+    let exit_status = child.status()?;
 
-    // 5. Log d'audit
+    // 5. Enregistrer l'opération dans le journal d'audit
     AuditLog::append(vault_path, Operation::Exec {
         command: command_args.join(" "),
     });
 
-    // 6. Propager le code de retour du processus enfant
-    if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+    // 6. Transmettre le code de retour du processus enfant
+    if !exit_status.success() {
+        std::process::exit(exit_status.code().unwrap_or(1));
     }
 
     Ok(())
