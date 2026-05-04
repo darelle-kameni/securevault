@@ -179,7 +179,7 @@ Un **nouveau sel cryptographique** est généré à chaque rotation — les deux
 ```bash
 cargo run -- exec -- node server.js
 cargo run -- exec -- python app.py
-cargo run -- exec -- printenv DATABASE_URL
+cargo run -- exec -- cmd /C "echo %DATABASE_URL%"
 ```
 
 Les secrets sont injectés comme variables d'environnement dans le processus enfant **uniquement** — le shell parent n'y a pas accès.
